@@ -1,3 +1,15 @@
+# Competition Data stays on Kaggle. Rules B.4.b forbid republishing it.
+/gga/
+/kaggle_evaluation/
+/assets/
+/kit/
+/data/
+*.zip
+
+__pycache__/
+*.pyc
+.venv/
+
 # Logs
 logs
 *.log
