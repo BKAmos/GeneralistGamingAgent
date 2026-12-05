@@ -34,5 +34,7 @@ The dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, or `ka
 No cloud model and no weight file. Startup is the dataset import plus writing `agent.py`, well under the 15 minute limit. Each decision is a pixel pass, well under 90 seconds. Nothing here is sized for a GTX 3060. The competition GPU is an RTX Pro 6000.
 
 ```bash
-python3 -m unittest kaggle/test_policy.py
+python3 -m unittest test_policy.py
 ```
+
+Run that from `kaggle/`. The tests import `agent` and `policy` as the notebook does, from the same directory.
