@@ -6,6 +6,10 @@
 /data/
 *.zip
 
+# Public NitroGen weights stay attached on Kaggle, not in git.
+ng.pt
+*.pt
+
 __pycache__/
 *.pyc
 .venv/

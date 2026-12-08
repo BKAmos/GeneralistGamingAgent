@@ -23,15 +23,19 @@ The four games (Kiln Line, Beacon Drift, Slit Current, Cinder Orchard) are origi
 ## Submit
 
 1. Open `kaggle/submit.ipynb` in the competition, or upload it as a new notebook.
-2. Attach the competition dataset. Leave internet disabled.
+2. Attach the competition dataset and the public NitroGen checkpoint. The checkpoint file is `ng.pt` from [nvidia/NitroGen](https://huggingface.co/nvidia/NitroGen) (about 1.9 GB). Leave internet disabled. Use the GPU accelerator.
 3. Save & Run All. The last cell starts `GGAInferenceServer`.
 4. Submit that version. One `Agent` plays all 32 games. A decision that throws becomes `skip`.
 
-The dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, or `kaggle_evaluation/` to this repo.
+The competition dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, `kaggle_evaluation/`, or `ng.pt`.
 
-`Agent.step` reads the brief and the current JPEG. It holds the keys the brief names, steered toward whatever is changing on screen, as a `sequence` with `duration_ms: 0` (hold until the next reply). The same hold returns `skip`, so the running keys are not cut off. It does not special-case any game.
+When `ng.pt` is on the machine and CUDA is available, `Agent.step` runs the public 493M NitroGen checkpoint on the current JPEG. NitroGen predicts 18 gamepad frames (300 ms). Those frames become one `sequence`, and the next decisions return `skip` until that chunk has played. It does not name games. The vision tower is built from a vendored config, so startup does not download weights. Loading the checkpoint is a few seconds plus the disk read, inside the 15 minute limit. A decision is one flow-matching pass (16 steps), inside the 90 second limit.
 
-No cloud model and no weight file. Startup is the dataset import plus writing `agent.py`, well under the 15 minute limit. Each decision is a pixel pass, well under 90 seconds. Nothing here is sized for a GTX 3060. The competition GPU is an RTX Pro 6000.
+The checkpoint is fp32 and about 2 GB. It fits the competition RTX Pro 6000, and it also fits a 12 GB card, so the scored path is the full checkpoint. There is no smaller scored model. A machine without CUDA keeps the brief-and-pixel policy. Set `NITROGEN_ALLOW_CPU=1` only for a local CPU experiment; that run is not the leaderboard.
+
+NitroGen's code in `kaggle/nitrogen/` and its weights stay under the NVIDIA non-commercial research license (`kaggle/nitrogen/LICENSE`). This repository does not relicense them. Using them to chase a prize may be outside that grant. The adapter around them is the rest of `kaggle/`.
+
+If the checkpoint, CUDA, or the vision stack is missing, `step` falls back to the brief and a coarse read of the screen. That fallback holds the keys the brief names as a `sequence`, and returns `skip` while the same hold should keep running.
 
 ```bash
 python3 -m unittest test_policy.py
