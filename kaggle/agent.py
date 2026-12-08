@@ -22,14 +22,29 @@ _SMALL = (32, 24)
 class Agent:
     def __init__(self) -> None:
         self.memory = Memory()
+        self.player = None
+        try:
+            from nitrogen_runtime import load_player
+
+            self.player = load_player()
+        except Exception:
+            self.player = None
 
     def step(self, obs, tools):
-        choice = plan(obs, self.memory, tools)
+        choice = self._choice(obs, tools)
         from gga.protocol import Action
 
         if choice.params is None:
             return Action(choice.tool)
         return Action(choice.tool, choice.params)
+
+    def _choice(self, obs, tools):
+        if self.player is not None:
+            try:
+                return self.player.choose(obs, self.memory, tools)
+            except Exception:
+                self.player = None
+        return plan(obs, self.memory, tools)
 
 
 def plan(obs, memory: Memory, tools=None) -> Choice:

@@ -1,0 +1,11 @@
+The Python files in this directory are from MineDojo/NitroGen
+(https://github.com/MineDojo/NitroGen) and stay under the NVIDIA License
+in LICENSE. They are not relicensed with the rest of this repository.
+
+Local edits, so the scored notebook can import them with internet off:
+
+- mm_tokenizers.py imports polars only when a game map is built. This checkpoint has no game map.
+- flow_matching_transformer/nitrogen.py reshapes vision tokens with torch instead of einops.
+- inference_session.py uses CUDA when it is present, and CPU otherwise. Mixed-precision autocast stays on CUDA only.
+
+The weights (ng.pt) are not included.

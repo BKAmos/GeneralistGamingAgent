@@ -41,6 +41,7 @@ class Memory:
     holding: tuple[str, ...] | None = None
     started: bool = False
     prev_small: list[int] | None = None
+    hold_until: float | None = None
 
 
 @dataclass
@@ -151,6 +152,7 @@ def decide(
     if memory.elapsed_s is not None and elapsed_s + 0.05 < memory.elapsed_s:
         memory.holding = None
         memory.started = False
+        memory.hold_until = None
     memory.elapsed_s = elapsed_s
 
     if not memory.started and elapsed_s < 2:

@@ -3,7 +3,9 @@ import json
 import pathlib
 import unittest
 
-from agent import plan
+from agent import Agent, plan
+from gamepad import BUTTON_ACTION_TOKENS, STEP_MS, chunk_to_choice
+from nitrogen_runtime import Player
 from policy import Memory, decide
 
 
@@ -91,17 +93,95 @@ class PolicyTest(unittest.TestCase):
                     arg = node.args[0]
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                         written.append(arg.value)
-        self.assertIn((ROOT / "policy.py").read_text(), written)
-        self.assertIn((ROOT / "agent.py").read_text(), written)
-        joined = "\n".join(sources)
-        self.assertIn("GGAInferenceServer().run()", joined)
-        self.assertNotIn("run_local_gateway", joined)
+        for path in _shipped_files():
+            self.assertIn(path.read_text(), written, path.name)
+        code = "\n".join(source for source in sources if "GGAInferenceServer" in source or "write_text" in source)
+        self.assertIn("GGAInferenceServer().run()", code)
+        self.assertNotIn("run_local_gateway", code)
+        self.assertNotIn("huggingface.co", code)
+        self.assertNotIn("pip install", code)
 
     def test_sources_do_not_name_the_sample_games(self):
         banned = ("asteroid_capitalist", "blarglike", "cavebots", "off_line", "Asteroid Capitalist", "Off Line")
-        text = "\n".join((ROOT / name).read_text() for name in ("policy.py", "agent.py"))
+        names = ("policy.py", "agent.py", "gamepad.py", "nitrogen_runtime.py")
+        text = "\n".join((ROOT / name).read_text() for name in names)
         for name in banned:
             self.assertNotIn(name, text)
+
+    def test_stick_maps_onto_the_brief_arrows(self):
+        right = chunk_to_choice(_row(), [[0.8, 0.0]], [[0.0, 0.0]], "Move with the arrow keys.", "Go.", 200, 100)
+        up = chunk_to_choice(_row(), [[0.0, 0.8]], [[0.0, 0.0]], "Move with the arrow keys.", "Go.", 200, 100)
+        self.assertEqual(right.params["steps"][0]["keys"], ["ArrowRight"])
+        self.assertEqual(up.params["steps"][0]["keys"], ["ArrowUp"])
+
+    def test_face_button_uses_the_brief_and_menu_buttons_do_not(self):
+        south = _row()
+        south[0][BUTTON_ACTION_TOKENS.index("SOUTH")] = 1
+        pressed = chunk_to_choice(south, [[0.0, 0.0]], [[0.0, 0.0]], "Press Space.", "Go.", 200, 100)
+        self.assertEqual(pressed.params["steps"][0]["keys"], ["Space"])
+        start = _row()
+        start[0][BUTTON_ACTION_TOKENS.index("START")] = 1
+        menu = chunk_to_choice(start, [[0.0, 0.0]], [[0.0, 0.0]], "Press Space.", "Go.", 200, 100)
+        self.assertEqual(menu.params["steps"][0]["keys"], [])
+
+    def test_repeated_frames_become_one_held_step(self):
+        choice = chunk_to_choice(_row(3), [[0.8, 0.0]] * 3, [[0.0, 0.0]] * 3, "Arrow keys.", "Go.", 200, 100)
+        self.assertEqual(len(choice.params["steps"]), 1)
+        self.assertEqual(choice.params["steps"][0]["duration_ms"], STEP_MS * 3)
+
+    def test_a_running_chunk_returns_skip(self):
+        class Session:
+            def __init__(self):
+                self.calls = 0
+
+            def reset(self):
+                pass
+
+            def predict(self, frame):
+                self.calls += 1
+                return {"buttons": _row(), "j_left": [[0.8, 0.0]], "j_right": [[0.0, 0.0]]}
+
+        player = Player(Session())
+        memory = Memory()
+        first = player.choose(_jpeg_obs(1.0), memory, None)
+        second = player.choose(_jpeg_obs(1.1), memory, None)
+        self.assertEqual(first.tool, "sequence")
+        self.assertEqual(second.tool, "skip")
+        self.assertEqual(player.session.calls, 1)
+
+    def test_missing_checkpoint_keeps_the_pixel_policy(self):
+        agent = Agent()
+        self.assertIsNone(agent.player)
+
+
+def _shipped_files():
+    files = [ROOT / name for name in ("policy.py", "agent.py", "gamepad.py", "nitrogen_runtime.py", "siglip2_vision_config.json")]
+    files.extend(
+        path
+        for path in (ROOT / "nitrogen").rglob("*")
+        if path.is_file() and (path.suffix == ".py" or path.name in {"LICENSE", "NOTICE"})
+    )
+    return files
+
+
+def _row(n=1):
+    return [[0.0] * len(BUTTON_ACTION_TOKENS) for _ in range(n)]
+
+
+def _jpeg_obs(elapsed):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(buffer, format="JPEG")
+
+    class Obs:
+        info = {"controls": "Arrow keys.", "description": "Go.", "width": 200, "height": 100}
+        image = buffer.getvalue()
+        elapsed_s = elapsed
+
+    return Obs()
 
 
 if __name__ == "__main__":
