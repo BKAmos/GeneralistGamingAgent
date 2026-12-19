@@ -22,13 +22,13 @@ _SMALL = (32, 24)
 class Agent:
     def __init__(self) -> None:
         self.memory = Memory()
-        self.player = None
+        self.coach = None
         try:
-            from nitrogen_runtime import load_player
+            from coach import load_coach
 
-            self.player = load_player()
+            self.coach = load_coach()
         except Exception:
-            self.player = None
+            self.coach = None
 
     def step(self, obs, tools):
         choice = self._choice(obs, tools)
@@ -39,11 +39,14 @@ class Agent:
         return Action(choice.tool, choice.params)
 
     def _choice(self, obs, tools):
-        if self.player is not None:
+        if self.coach is not None:
             try:
-                return self.player.choose(obs, self.memory, tools)
+                choice = self.coach.choose(obs, tools)
             except Exception:
-                self.player = None
+                choice = None
+                self.coach = None
+            if choice is not None:
+                return choice
         return plan(obs, self.memory, tools)
 
 

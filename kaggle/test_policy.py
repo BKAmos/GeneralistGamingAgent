@@ -1,9 +1,11 @@
 import ast
 import json
 import pathlib
+import time
 import unittest
 
 from agent import Agent, plan
+from coach import Coach, parse_reply
 from gamepad import BUTTON_ACTION_TOKENS, STEP_MS, chunk_to_choice
 from nitrogen_runtime import Player
 from policy import Memory, decide
@@ -99,11 +101,12 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("GGAInferenceServer().run()", code)
         self.assertNotIn("run_local_gateway", code)
         self.assertNotIn("huggingface.co", code)
-        self.assertNotIn("pip install", code)
+        self.assertIn("--no-index", code)
+        self.assertIn("compressed-tensors", code)
 
     def test_sources_do_not_name_the_sample_games(self):
         banned = ("asteroid_capitalist", "blarglike", "cavebots", "off_line", "Asteroid Capitalist", "Off Line")
-        names = ("policy.py", "agent.py", "gamepad.py", "nitrogen_runtime.py")
+        names = ("policy.py", "agent.py", "gamepad.py", "nitrogen_runtime.py", "coach.py")
         text = "\n".join((ROOT / name).read_text() for name in names)
         for name in banned:
             self.assertNotIn(name, text)
@@ -151,17 +154,72 @@ class PolicyTest(unittest.TestCase):
 
     def test_missing_checkpoint_keeps_the_pixel_policy(self):
         agent = Agent()
-        self.assertIsNone(agent.player)
+        self.assertIsNone(agent.coach)
+
+    def test_coach_coordinates_scale_from_the_999_grid(self):
+        choice = parse_reply('{"tool":"click","params":{"x":999,"y":0}}', 200, 100)
+        self.assertEqual(choice.params, {"x": 199, "y": 0})
+
+    def test_fresh_coach_advice_is_applied_then_skip(self):
+        def generate(job):
+            return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowLeft"],"buttons":[],"duration_ms":0}]}}'
+
+        coach = Coach(generate)
+        first = coach.choose(_jpeg_obs(1.0), None)
+        self.assertIsNone(first)
+        advice = None
+        for _ in range(50):
+            time.sleep(0.02)
+            advice = coach.choose(_jpeg_obs(1.2), None)
+            if advice is not None and advice.tool == "sequence":
+                break
+        self.assertIsNotNone(advice)
+        self.assertEqual(advice.tool, "sequence")
+        self.assertEqual(advice.params["steps"][0]["keys"], ["ArrowLeft"])
+        held = coach.choose(_jpeg_obs(1.4), None)
+        self.assertEqual(held.tool, "skip")
+
+    def test_stale_coach_advice_is_dropped(self):
+        def generate(job):
+            time.sleep(0.05)
+            return '{"tool":"press_key","params":{"key":"Space"}}'
+
+        coach = Coach(generate)
+        coach.choose(_jpeg_obs(1.0), None)
+        time.sleep(0.2)
+        late = coach.choose(_jpeg_obs(8.0), None)
+        self.assertIsNone(late)
+
+    def test_a_new_game_drops_coach_advice(self):
+        def generate(job):
+            return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+
+        coach = Coach(generate)
+        coach.choose(_jpeg_obs(4.0), None)
+        applied = None
+        for _ in range(50):
+            time.sleep(0.02)
+            applied = coach.choose(_jpeg_obs(4.2), None)
+            if applied is not None and applied.tool == "sequence":
+                break
+        self.assertEqual(applied.tool, "sequence")
+        restarted = coach.choose(_jpeg_obs(0.2), None)
+        self.assertIsNone(restarted)
+
+    def test_actor_does_not_wait_for_the_coach(self):
+        def generate(job):
+            time.sleep(1)
+            return '{"tool":"skip"}'
+
+        coach = Coach(generate)
+        started = time.monotonic()
+        choice = coach.choose(_jpeg_obs(1.0), None)
+        self.assertIsNone(choice)
+        self.assertLess(time.monotonic() - started, 0.3)
 
 
 def _shipped_files():
-    files = [ROOT / name for name in ("policy.py", "agent.py", "gamepad.py", "nitrogen_runtime.py", "siglip2_vision_config.json")]
-    files.extend(
-        path
-        for path in (ROOT / "nitrogen").rglob("*")
-        if path.is_file() and (path.suffix == ".py" or path.name in {"LICENSE", "NOTICE"})
-    )
-    return files
+    return [ROOT / name for name in ("policy.py", "agent.py", "coach.py")]
 
 
 def _row(n=1):

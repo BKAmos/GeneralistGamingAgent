@@ -23,19 +23,19 @@ The four games (Kiln Line, Beacon Drift, Slit Current, Cinder Orchard) are origi
 ## Submit
 
 1. Open `kaggle/submit.ipynb` in the competition, or upload it as a new notebook.
-2. Attach the competition dataset and the public NitroGen checkpoint. The checkpoint file is `ng.pt` from [nvidia/NitroGen](https://huggingface.co/nvidia/NitroGen) (about 1.9 GB). Leave internet disabled. Use the GPU accelerator.
+2. Attach the competition dataset and the public Gemma checkpoint. Leave internet disabled. Use the GPU accelerator.
 3. Save & Run All. The last cell starts `GGAInferenceServer`.
 4. Submit that version. One `Agent` plays all 32 games. A decision that throws becomes `skip`.
 
-The competition dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, `kaggle_evaluation/`, or `ng.pt`.
+Attach the checkpoint as a Kaggle model or dataset whose files include `model.safetensors`. The directory name must contain both `gemma-4-31b` and `w4a16`. The public weights are [google/gemma-4-31b-it-qat-w4a16-ct](https://huggingface.co/google/gemma-4-31b-it-qat-w4a16-ct) (Apache 2.0, about 22 GB). A public Kaggle copy is `thomasplocher/gemma-4-31b-w4a16-ct-mirror`. Do not commit the weights. The notebook finds them under `/kaggle/input` and loads them with internet off.
 
-When `ng.pt` is on the machine and CUDA is available, `Agent.step` runs the public 493M NitroGen checkpoint on the current JPEG. NitroGen predicts 18 gamepad frames (300 ms). Those frames become one `sequence`, and the next decisions return `skip` until that chunk has played. It does not name games. The vision tower is built from a vendored config, so startup does not download weights. Loading the checkpoint is a few seconds plus the disk read, inside the 15 minute limit. A decision is one flow-matching pass (16 steps), inside the 90 second limit.
+The competition dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, `kaggle_evaluation/`, or the model weights. The notebook installs `compressed-tensors` from `kit/wheels` with `--no-index`.
 
-The checkpoint is fp32 and about 2 GB. It fits the competition RTX Pro 6000, and it also fits a 12 GB card, so the scored path is the full checkpoint. There is no smaller scored model. A machine without CUDA keeps the brief-and-pixel policy. Set `NITROGEN_ALLOW_CPU=1` only for a local CPU experiment; that run is not the leaderboard.
+`Agent.__init__` loads Gemma 4 31B IT QAT W4A16, dequantized to bfloat16, on CUDA. The official starter loads this checkpoint in one to two minutes on the competition GPU, inside the 15 minute startup limit. A background thread reads the latest frame and the brief and returns one JSON action. `step` never waits for that generate. Fresh advice becomes a `sequence` or the other named tool, and later decisions return `skip` while that hold runs. Advice more than four seconds old, or from the previous game, is dropped. Until the first advice arrives, `step` uses the brief and a coarse read of the screen. The coach does not name games.
 
-NitroGen's code in `kaggle/nitrogen/` and its weights stay under the NVIDIA non-commercial research license (`kaggle/nitrogen/LICENSE`). This repository does not relicense them. Using them to chase a prize may be outside that grant. The adapter around them is the rest of `kaggle/`.
+The scored design is the competition RTX Pro 6000. Dequantized 31B weights need far more than 12 GB, so a GPU under 40 GB does not load Gemma. A missing checkpoint also keeps the brief-and-pixel policy. A local GTX 3060 run is an experiment, not the scored path.
 
-If the checkpoint, CUDA, or the vision stack is missing, `step` falls back to the brief and a coarse read of the screen. That fallback holds the keys the brief names as a `sequence`, and returns `skip` while the same hold should keep running.
+The earlier NitroGen adapter is still in `kaggle/nitrogen/`. The scored notebook does not load it.
 
 ```bash
 python3 -m unittest test_policy.py
