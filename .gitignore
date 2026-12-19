@@ -6,9 +6,10 @@
 /data/
 *.zip
 
-# Public NitroGen weights stay attached on Kaggle, not in git.
+# Public model weights stay attached on Kaggle, not in git.
 ng.pt
 *.pt
+*.safetensors
 
 __pycache__/
 *.pyc
