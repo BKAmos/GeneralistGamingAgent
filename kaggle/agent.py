@@ -61,6 +61,8 @@ class Agent:
                 with self._coach_lock:
                     if self.coach is coach:
                         self.coach = None
+            # skip means a committed coach program is still running, so the
+            # pixel actor yields. None means the actor should decide.
             if choice is not None:
                 return choice
         return plan(obs, self.memory, tools)
