@@ -206,24 +206,72 @@ class PolicyTest(unittest.TestCase):
         choice = parse_reply('{"tool":"click","params":{"x":999,"y":0}}', 200, 100)
         self.assertEqual(choice.params, {"x": 199, "y": 0})
 
-    def test_fresh_coach_advice_is_applied_then_skip(self):
+    def test_fresh_coach_advice_is_a_timed_sequence_then_skip_until_it_ends(self):
+        calls = {"n": 0}
+
         def generate(job):
-            return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowLeft"],"buttons":[],"duration_ms":0}]}}'
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowLeft"],"buttons":[],"duration_ms":0}]}}'
+            time.sleep(10)
+            return '{"tool":"skip"}'
 
         coach = Coach(generate)
         first = coach.choose(_jpeg_obs(1.0), None)
         self.assertIsNone(first)
         advice = None
+        applied_at = None
         for _ in range(50):
             time.sleep(0.02)
-            advice = coach.choose(_jpeg_obs(1.2), None)
+            applied_at = 1.2
+            advice = coach.choose(_jpeg_obs(applied_at), None)
             if advice is not None and advice.tool == "sequence":
                 break
         self.assertIsNotNone(advice)
         self.assertEqual(advice.tool, "sequence")
         self.assertEqual(advice.params["steps"][0]["keys"], ["ArrowLeft"])
-        held = coach.choose(_jpeg_obs(1.4), None)
+        duration_ms = advice.params["steps"][0]["duration_ms"]
+        self.assertGreaterEqual(duration_ms, 1000)
+        self.assertLessEqual(duration_ms, 1500)
+        held = coach.choose(_jpeg_obs(applied_at + 0.2), None)
         self.assertEqual(held.tool, "skip")
+        still_held = coach.choose(_jpeg_obs(applied_at + duration_ms / 1000.0 - 0.05), None)
+        self.assertEqual(still_held.tool, "skip")
+        resumed = coach.choose(_jpeg_obs(applied_at + duration_ms / 1000.0), None)
+        self.assertIsNone(resumed)
+
+    def test_actor_resumes_after_the_coach_program_and_yields_while_it_runs(self):
+        calls = {"n": 0}
+
+        def generate(job):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"press_key","params":{"key":"ArrowLeft"}}'
+            time.sleep(10)
+            return '{"tool":"skip"}'
+
+        agent = Agent()
+        agent.coach = Coach(generate)
+        first = agent._choice(_jpeg_obs(1.0), None)
+        self.assertIn(first.tool, {"sequence", "press_key", "click", "skip"})
+        applied = None
+        applied_at = 1.2
+        for _ in range(50):
+            time.sleep(0.02)
+            applied = agent._choice(_jpeg_obs(applied_at), None)
+            if applied.tool == "sequence" and applied.params["steps"][0]["keys"] == ["ArrowLeft"]:
+                break
+        self.assertEqual(applied.tool, "sequence")
+        duration_ms = applied.params["steps"][0]["duration_ms"]
+        yielded = agent._choice(_jpeg_obs(applied_at + 0.2), None)
+        self.assertEqual(yielded.tool, "skip")
+        resumed = agent._choice(_jpeg_obs(applied_at + duration_ms / 1000.0 + 0.05), None)
+        self.assertIsNone(agent.coach.commit_until)
+        self.assertIn(resumed.tool, {"sequence", "press_key", "click", "skip"})
+        self.assertNotEqual(
+            resumed.params["steps"][0]["duration_ms"] if resumed.tool == "sequence" else None,
+            duration_ms,
+        )
 
     def test_stale_coach_advice_is_dropped(self):
         def generate(job):
@@ -237,8 +285,14 @@ class PolicyTest(unittest.TestCase):
         self.assertIsNone(late)
 
     def test_a_new_game_drops_coach_advice(self):
+        calls = {"n": 0}
+
         def generate(job):
-            return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+            time.sleep(10)
+            return '{"tool":"skip"}'
 
         coach = Coach(generate)
         coach.choose(_jpeg_obs(4.0), None)
@@ -249,6 +303,8 @@ class PolicyTest(unittest.TestCase):
             if applied is not None and applied.tool == "sequence":
                 break
         self.assertEqual(applied.tool, "sequence")
+        held = coach.choose(_jpeg_obs(4.4), None)
+        self.assertEqual(held.tool, "skip")
         restarted = coach.choose(_jpeg_obs(0.2), None)
         self.assertIsNone(restarted)
 
