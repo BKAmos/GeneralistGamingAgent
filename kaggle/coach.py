@@ -165,17 +165,20 @@ def _axis(value, size: int) -> int:
 
 
 def load_coach():
-    weights = find_weights()
-    if weights is None:
-        return None
-    import torch
+    try:
+        weights = find_weights()
+        if weights is None:
+            return None
+        import torch
 
-    if not torch.cuda.is_available():
+        if not torch.cuda.is_available():
+            return None
+        if torch.cuda.get_device_properties(0).total_memory < MIN_GPU_BYTES:
+            return None
+        generate = _load_gemma(weights)
+        return Coach(generate)
+    except Exception:
         return None
-    if torch.cuda.get_device_properties(0).total_memory < MIN_GPU_BYTES:
-        return None
-    generate = _load_gemma(weights)
-    return Coach(generate)
 
 
 def find_weights() -> Path | None:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import sys
+import threading
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -23,12 +24,23 @@ class Agent:
     def __init__(self) -> None:
         self.memory = Memory()
         self.coach = None
+        self._coach_lock = threading.Lock()
+        # The server constructs Agent before it listens. A slow or hung Gemma
+        # load must not hold that up. Decisions use the pixel policy until the
+        # coach is ready, and stay on it if the load fails.
+        loader = threading.Thread(target=self._load_coach, daemon=True)
+        loader.start()
+
+    def _load_coach(self) -> None:
+        coach = None
         try:
             from coach import load_coach
 
-            self.coach = load_coach()
+            coach = load_coach()
         except Exception:
-            self.coach = None
+            coach = None
+        with self._coach_lock:
+            self.coach = coach
 
     def step(self, obs, tools):
         choice = self._choice(obs, tools)
@@ -39,12 +51,16 @@ class Agent:
         return Action(choice.tool, choice.params)
 
     def _choice(self, obs, tools):
-        if self.coach is not None:
+        with self._coach_lock:
+            coach = self.coach
+        if coach is not None:
             try:
-                choice = self.coach.choose(obs, tools)
+                choice = coach.choose(obs, tools)
             except Exception:
                 choice = None
-                self.coach = None
+                with self._coach_lock:
+                    if self.coach is coach:
+                        self.coach = None
             if choice is not None:
                 return choice
         return plan(obs, self.memory, tools)
