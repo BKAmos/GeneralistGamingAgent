@@ -103,6 +103,16 @@ class PolicyTest(unittest.TestCase):
         self.assertNotIn("huggingface.co", code)
         self.assertIn("--no-index", code)
         self.assertIn("compressed-tensors", code)
+        last = ast.parse(sources[-1])
+        self.assertTrue(
+            any(
+                isinstance(stmt, ast.Expr)
+                and isinstance(stmt.value, ast.Call)
+                and getattr(stmt.value.func, "attr", None) == "run"
+                for stmt in last.body
+            )
+        )
+        self.assertFalse(any(isinstance(stmt, ast.If) for stmt in last.body))
 
     def test_sources_do_not_name_the_sample_games(self):
         banned = ("asteroid_capitalist", "blarglike", "cavebots", "off_line", "Asteroid Capitalist", "Off Line")
@@ -155,6 +165,42 @@ class PolicyTest(unittest.TestCase):
     def test_missing_checkpoint_keeps_the_pixel_policy(self):
         agent = Agent()
         self.assertIsNone(agent.coach)
+
+    def test_init_does_not_wait_for_a_slow_coach(self):
+        import coach
+
+        def slow():
+            time.sleep(2)
+            return None
+
+        original = coach.load_coach
+        coach.load_coach = slow
+        try:
+            started = time.monotonic()
+            agent = Agent()
+            self.assertLess(time.monotonic() - started, 0.3)
+            self.assertIsNone(agent.coach)
+            choice = agent._choice(_jpeg_obs(1.0), None)
+            self.assertIn(choice.tool, {"sequence", "press_key", "click", "skip"})
+        finally:
+            coach.load_coach = original
+
+    def test_a_coach_load_failure_still_serves_the_pixel_policy(self):
+        import coach
+
+        def boom():
+            raise RuntimeError("gemma failed")
+
+        original = coach.load_coach
+        coach.load_coach = boom
+        try:
+            agent = Agent()
+            time.sleep(0.2)
+            choice = agent._choice(_jpeg_obs(1.0), None)
+            self.assertIsNone(agent.coach)
+            self.assertIn(choice.tool, {"sequence", "press_key", "click", "skip"})
+        finally:
+            coach.load_coach = original
 
     def test_coach_coordinates_scale_from_the_999_grid(self):
         choice = parse_reply('{"tool":"click","params":{"x":999,"y":0}}', 200, 100)

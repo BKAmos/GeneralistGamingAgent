@@ -24,14 +24,14 @@ The four games (Kiln Line, Beacon Drift, Slit Current, Cinder Orchard) are origi
 
 1. Open `kaggle/submit.ipynb` in the competition, or upload it as a new notebook.
 2. Attach the competition dataset and the public Gemma checkpoint. Leave internet disabled. Use the GPU accelerator.
-3. Save & Run All. The last cell starts `GGAInferenceServer`.
-4. Submit that version. One `Agent` plays all 32 games. A decision that throws becomes `skip`.
+3. Save & Run All. The interactive run writes a placeholder `submission.parquet`. That file is not the score.
+4. After that version finishes, submit that version. The competition reruns the notebook. The last cell calls `GGAInferenceServer().run()` with no condition. One `Agent` plays all 32 games. A decision that throws becomes `skip`.
 
 Attach the checkpoint as a Kaggle model or dataset whose files include `model.safetensors`. The directory name must contain both `gemma-4-31b` and `w4a16`. The public weights are [google/gemma-4-31b-it-qat-w4a16-ct](https://huggingface.co/google/gemma-4-31b-it-qat-w4a16-ct) (Apache 2.0, about 22 GB). A public Kaggle copy is `thomasplocher/gemma-4-31b-w4a16-ct-mirror`. Do not commit the weights. The notebook finds them under `/kaggle/input` and loads them with internet off.
 
 The competition dataset is Competition Data. Do not commit `gga/`, `assets/`, `kit/`, `kaggle_evaluation/`, or the model weights. The notebook installs `compressed-tensors` from `kit/wheels` with `--no-index`.
 
-`Agent.__init__` loads Gemma 4 31B IT QAT W4A16, dequantized to bfloat16, on CUDA. The official starter loads this checkpoint in one to two minutes on the competition GPU, inside the 15 minute startup limit. A background thread reads the latest frame and the brief and returns one JSON action. `step` never waits for that generate. Fresh advice becomes a `sequence` or the other named tool, and later decisions return `skip` while that hold runs. Advice more than four seconds old, or from the previous game, is dropped. Until the first advice arrives, `step` uses the brief and a coarse read of the screen. The coach does not name games.
+`Agent.__init__` returns immediately and loads Gemma 4 31B IT QAT W4A16 on a background thread, dequantized to bfloat16, on CUDA. The inference server can start listening without waiting for that load. If Gemma is slow, missing, or fails, `step` uses the brief-and-pixel policy and the server still serves. A load exception is caught and does not stop the server. Once the coach is ready, a background thread reads the latest frame and the brief and returns one JSON action. `step` never waits for that generate. Fresh advice becomes a `sequence` or the other named tool, and later decisions return `skip` while that hold runs. Advice more than four seconds old, or from the previous game, is dropped. The coach does not name games.
 
 The scored design is the competition RTX Pro 6000. Dequantized 31B weights need far more than 12 GB, so a GPU under 40 GB does not load Gemma. A missing checkpoint also keeps the brief-and-pixel policy. A local GTX 3060 run is an experiment, not the scored path.
 
