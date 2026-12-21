@@ -267,11 +267,57 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(yielded.tool, "skip")
         resumed = agent._choice(_jpeg_obs(applied_at + duration_ms / 1000.0 + 0.05), None)
         self.assertIsNone(agent.coach.commit_until)
-        self.assertIn(resumed.tool, {"sequence", "press_key", "click", "skip"})
+        self.assertIn(resumed.tool, {"sequence", "press_key", "click"})
         self.assertNotEqual(
             resumed.params["steps"][0]["duration_ms"] if resumed.tool == "sequence" else None,
             duration_ms,
         )
+
+    def test_actor_reissues_keys_after_coach_program_instead_of_skip_locking(self):
+        calls = {"n": 0}
+
+        def generate(job):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+            time.sleep(10)
+            return '{"tool":"skip"}'
+
+        agent = Agent()
+        time.sleep(0.2)
+        agent.coach = None
+        held = agent._choice(_left_blob_obs(0.4, 0), None)
+        self.assertEqual(held.tool, "sequence")
+        self.assertEqual(held.params["steps"][0]["keys"], ["ArrowLeft"])
+        self.assertEqual(held.params["steps"][0]["duration_ms"], 0)
+        skipped = agent._choice(_left_blob_obs(0.6, 1), None)
+        self.assertEqual(skipped.tool, "skip")
+        self.assertEqual(agent.memory.holding, ("ArrowLeft",))
+
+        agent.coach = Coach(generate)
+        applied = None
+        applied_at = 1.2
+        for step in range(50):
+            time.sleep(0.02)
+            applied = agent._choice(_left_blob_obs(applied_at, 2 + step), None)
+            if (
+                applied.tool == "sequence"
+                and applied.params["steps"][0]["keys"] == ["ArrowRight"]
+                and applied.params["steps"][0]["duration_ms"] == 1200
+            ):
+                break
+        self.assertEqual(applied.tool, "sequence")
+        self.assertEqual(applied.params["steps"][0]["duration_ms"], 1200)
+        self.assertIsNone(agent.memory.holding)
+        yielded = agent._choice(_left_blob_obs(applied_at + 0.2, 60), None)
+        self.assertEqual(yielded.tool, "skip")
+        resumed = agent._choice(_left_blob_obs(applied_at + 1.25, 61), None)
+        self.assertIsNone(agent.coach.commit_until)
+        self.assertEqual(resumed.tool, "sequence")
+        self.assertEqual(resumed.params["steps"][0]["keys"], ["ArrowLeft"])
+        self.assertEqual(resumed.params["steps"][0]["duration_ms"], 0)
+        held_again = agent._choice(_left_blob_obs(applied_at + 1.45, 62), None)
+        self.assertEqual(held_again.tool, "skip")
 
     def test_stale_coach_advice_is_dropped(self):
         def generate(job):
@@ -338,6 +384,31 @@ def _jpeg_obs(elapsed):
 
     class Obs:
         info = {"controls": "Arrow keys.", "description": "Go.", "width": 200, "height": 100}
+        image = buffer.getvalue()
+        elapsed_s = elapsed
+
+    return Obs()
+
+
+def _left_blob_obs(elapsed, frame_index):
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (200, 100), (8, 8, 8))
+    draw = ImageDraw.Draw(image)
+    x = 10 if frame_index % 2 == 0 else 40
+    draw.rectangle([x, 40, x + 30, 70], fill=(255, 255, 0))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=95)
+
+    class Obs:
+        info = {
+            "controls": "Move with the arrow keys.",
+            "description": "Collect things.",
+            "width": 200,
+            "height": 100,
+        }
         image = buffer.getvalue()
         elapsed_s = elapsed
 
