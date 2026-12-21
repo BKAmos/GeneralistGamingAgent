@@ -24,6 +24,7 @@ class Agent:
     def __init__(self) -> None:
         self.memory = Memory()
         self.coach = None
+        self._coach_owned = False
         self._coach_lock = threading.Lock()
         # The server constructs Agent before it listens. A slow or hung Gemma
         # load must not hold that up. Decisions use the pixel policy until the
@@ -64,7 +65,15 @@ class Agent:
             # skip means a committed coach program is still running, so the
             # pixel actor yields. None means the actor should decide.
             if choice is not None:
+                # The coach now owns the keys. Drop the actor hold so that
+                # when the timed program ends, the actor re-issues its keys
+                # instead of skipping because holding still matches.
+                self.memory.holding = None
+                self._coach_owned = True
                 return choice
+            if self._coach_owned:
+                self.memory.holding = None
+                self._coach_owned = False
         return plan(obs, self.memory, tools)
 
 
