@@ -2,11 +2,11 @@
 
 The actor answers every decision immediately. Gemma 4 31B looks at the latest
 frame on a background thread and leaves one action. Fresh advice becomes a
-hold with duration_ms 0. Decisions return skip only while that hold is still
-current. The next fresh reply replaces the hold. Advice older than four
-seconds, or from the previous game, is dropped and the brief-and-pixel actor
-acts again. The model is the public W4A16 checkpoint. Weights are not stored
-in this repository.
+hold with duration_ms 0. Decisions return skip while that hold is current.
+The next fresh reply replaces the hold. Advice older than four seconds is
+dropped and does not replace a current hold. Advice from the previous game
+is dropped and the brief-and-pixel actor acts again. The model is the public
+W4A16 checkpoint. Weights are not stored in this repository.
 """
 
 from __future__ import annotations
@@ -87,12 +87,7 @@ class Coach:
                     self.held_generation = advice["generation"]
                 return fit_tools(held, tools)
 
-        if (
-            holding
-            and held_generation == self.generation
-            and held_elapsed is not None
-            and elapsed - held_elapsed <= STALE_S
-        ):
+        if holding and held_generation == self.generation:
             return Choice("skip")
 
         if holding:
