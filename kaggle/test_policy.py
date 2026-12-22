@@ -237,6 +237,9 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(still_held.tool, "skip")
         later = coach.choose(_jpeg_obs(applied_at + 2.0), None)
         self.assertEqual(later.tool, "skip")
+        past_four = coach.choose(_jpeg_obs(applied_at + 4.2), None)
+        self.assertEqual(past_four.tool, "skip")
+        self.assertTrue(coach.holding)
 
     def test_next_fresh_coach_reply_replaces_the_hold(self):
         calls = {"n": 0}
@@ -300,9 +303,11 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(yielded.tool, "skip")
         still_held = agent._choice(_jpeg_obs(applied_at + 1.25), None)
         self.assertEqual(still_held.tool, "skip")
+        past_four = agent._choice(_jpeg_obs(applied_at + 4.2), None)
+        self.assertEqual(past_four.tool, "skip")
         self.assertTrue(agent.coach.holding)
 
-    def test_actor_reissues_keys_after_coach_hold_goes_stale(self):
+    def test_actor_keeps_yielding_after_four_seconds(self):
         calls = {"n": 0}
 
         def generate(job):
@@ -342,12 +347,56 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(yielded.tool, "skip")
         still_held = agent._choice(_left_blob_obs(applied_at + 1.25, 61), None)
         self.assertEqual(still_held.tool, "skip")
-        resumed = agent._choice(_left_blob_obs(applied_at + 4.2, 61), None)
+        past_four = agent._choice(_left_blob_obs(applied_at + 4.2, 61), None)
+        self.assertTrue(agent.coach.holding)
+        self.assertEqual(past_four.tool, "skip")
+        later = agent._choice(_left_blob_obs(applied_at + 8.0, 62), None)
+        self.assertEqual(later.tool, "skip")
+        self.assertTrue(agent.coach.holding)
+
+    def test_actor_reissues_keys_when_the_coach_releases(self):
+        calls = {"n": 0}
+
+        def generate(job):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+            time.sleep(10)
+            return '{"tool":"skip"}'
+
+        agent = Agent()
+        time.sleep(0.2)
+        agent.coach = None
+        held = agent._choice(_left_blob_obs(0.4, 0), None)
+        self.assertEqual(held.tool, "sequence")
+        self.assertEqual(held.params["steps"][0]["keys"], ["ArrowLeft"])
+        skipped = agent._choice(_left_blob_obs(0.6, 1), None)
+        self.assertEqual(skipped.tool, "skip")
+        self.assertEqual(agent.memory.holding, ("ArrowLeft",))
+
+        agent.coach = Coach(generate)
+        applied = None
+        applied_at = 1.2
+        for step in range(50):
+            time.sleep(0.02)
+            applied = agent._choice(_left_blob_obs(applied_at, 2 + step), None)
+            if (
+                applied.tool == "sequence"
+                and applied.params["steps"][0]["keys"] == ["ArrowRight"]
+                and applied.params["steps"][0]["duration_ms"] == 0
+            ):
+                break
+        self.assertEqual(applied.tool, "sequence")
+        self.assertIsNone(agent.memory.holding)
+        yielded = agent._choice(_left_blob_obs(applied_at + 0.2, 60), None)
+        self.assertEqual(yielded.tool, "skip")
+
+        restarted = agent._choice(_left_blob_obs(0.2, 61), None)
         self.assertFalse(agent.coach.holding)
-        self.assertEqual(resumed.tool, "sequence")
-        self.assertEqual(resumed.params["steps"][0]["keys"], ["ArrowLeft"])
-        self.assertEqual(resumed.params["steps"][0]["duration_ms"], 0)
-        held_again = agent._choice(_left_blob_obs(applied_at + 4.4, 62), None)
+        self.assertEqual(restarted.tool, "sequence")
+        self.assertEqual(restarted.params["steps"][0]["keys"], ["ArrowLeft"])
+        self.assertEqual(restarted.params["steps"][0]["duration_ms"], 0)
+        held_again = agent._choice(_left_blob_obs(0.4, 62), None)
         self.assertEqual(held_again.tool, "skip")
 
     def test_stale_coach_advice_is_dropped(self):
@@ -360,6 +409,33 @@ class PolicyTest(unittest.TestCase):
         time.sleep(0.2)
         late = coach.choose(_jpeg_obs(8.0), None)
         self.assertIsNone(late)
+        self.assertFalse(coach.holding)
+
+    def test_stale_later_reply_does_not_end_the_hold(self):
+        calls = {"n": 0}
+
+        def generate(job):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowLeft"],"buttons":[],"duration_ms":0}]}}'
+            time.sleep(0.05)
+            return '{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}'
+
+        coach = Coach(generate)
+        coach.choose(_jpeg_obs(1.0), None)
+        applied = None
+        for _ in range(50):
+            time.sleep(0.02)
+            applied = coach.choose(_jpeg_obs(1.2), None)
+            if applied is not None and applied.tool == "sequence":
+                break
+        self.assertEqual(applied.params["steps"][0]["keys"], ["ArrowLeft"])
+        held = coach.choose(_jpeg_obs(1.4), None)
+        self.assertEqual(held.tool, "skip")
+        time.sleep(0.2)
+        late = coach.choose(_jpeg_obs(8.0), None)
+        self.assertEqual(late.tool, "skip")
+        self.assertTrue(coach.holding)
 
     def test_a_new_game_drops_coach_advice(self):
         calls = {"n": 0}

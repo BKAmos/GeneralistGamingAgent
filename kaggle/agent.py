@@ -62,11 +62,11 @@ class Agent:
                 with self._coach_lock:
                     if self.coach is coach:
                         self.coach = None
-            # skip means the current coach hold is still fresh, so the
+            # skip means the current coach hold is still in force, so the
             # pixel actor yields. None means the actor should decide.
             if choice is not None:
                 # The coach now owns the keys. Drop the actor hold so that
-                # when the coach hold goes stale, the actor re-issues its keys
+                # when the coach later releases, the actor re-issues its keys
                 # instead of skipping because holding still matches.
                 self.memory.holding = None
                 self._coach_owned = True
