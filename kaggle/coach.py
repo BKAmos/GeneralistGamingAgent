@@ -2,10 +2,11 @@
 
 The actor answers every decision immediately. Gemma 4 31B looks at the latest
 frame on a background thread and leaves one action. Fresh advice becomes a
-short timed sequence. Decisions return skip only while that program is still
-running. When the program ends, or advice is older than four seconds or from
-the previous game, the brief-and-pixel actor acts again. The model is the
-public W4A16 checkpoint. Weights are not stored in this repository.
+hold with duration_ms 0. Decisions return skip only while that hold is still
+current. The next fresh reply replaces the hold. Advice older than four
+seconds, or from the previous game, is dropped and the brief-and-pixel actor
+acts again. The model is the public W4A16 checkpoint. Weights are not stored
+in this repository.
 """
 
 from __future__ import annotations
@@ -19,17 +20,16 @@ from pathlib import Path
 from policy import Choice, fit_tools
 
 STALE_S = 4.0
-COMMIT_MS = 1200
 MIN_GPU_BYTES = 40 * 1024**3
 START = '{"tool":"'
 
 RULES = """You play a real-time game from one screenshot. The game keeps running while you decide.
 Reply with one JSON action and nothing else:
-{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":1200}]}}
+{"tool":"sequence","params":{"steps":[{"keys":["ArrowRight"],"buttons":[],"duration_ms":0}]}}
 {"tool":"press_key","params":{"key":"Space"}}
 {"tool":"click","params":{"x":500,"y":500}}
 {"tool":"skip"}
-A sequence step with duration_ms around 1200 holds those keys for about 1.2 seconds.
+A sequence step with duration_ms 0 holds those keys until the next action.
 Coordinates are on a 0-999 grid: x from the left edge, y from the top edge.
 Use only keys named in the brief. If a menu is showing, start the game the way the brief says.
 """
@@ -42,7 +42,9 @@ class Coach:
         self.job = None
         self.advice = None
         self.generation = 0
-        self.commit_until = None
+        self.holding = False
+        self.held_elapsed = None
+        self.held_generation = None
         self.last_elapsed = None
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -55,7 +57,9 @@ class Coach:
             if self.last_elapsed is not None and elapsed + 0.05 < self.last_elapsed:
                 self.generation += 1
                 self.advice = None
-                self.commit_until = None
+                self.holding = False
+                self.held_elapsed = None
+                self.held_generation = None
                 self.job = None
             self.last_elapsed = elapsed
             self.job = {
@@ -67,25 +71,36 @@ class Coach:
                 "elapsed": elapsed,
                 "generation": self.generation,
             }
-            commit_until = self.commit_until
-            running = commit_until is not None and elapsed < commit_until
-            advice = None
-            if not running:
-                if commit_until is not None:
-                    self.commit_until = None
-                advice = self.advice
-                self.advice = None
+            advice = self.advice
+            self.advice = None
+            holding = self.holding
+            held_elapsed = self.held_elapsed
+            held_generation = self.held_generation
         self.wake.set()
-
-        if running:
-            return Choice("skip")
 
         if advice is not None and advice["generation"] == self.generation:
             if elapsed - advice["elapsed"] <= STALE_S:
-                program, duration_s = as_timed_program(advice["choice"])
+                held = as_held_action(advice["choice"])
                 with self.lock:
-                    self.commit_until = elapsed + duration_s
-                return fit_tools(program, tools)
+                    self.holding = True
+                    self.held_elapsed = advice["elapsed"]
+                    self.held_generation = advice["generation"]
+                return fit_tools(held, tools)
+
+        if (
+            holding
+            and held_generation == self.generation
+            and held_elapsed is not None
+            and elapsed - held_elapsed <= STALE_S
+        ):
+            return Choice("skip")
+
+        if holding:
+            with self.lock:
+                if self.held_elapsed == held_elapsed and self.held_generation == held_generation:
+                    self.holding = False
+                    self.held_elapsed = None
+                    self.held_generation = None
         return None
 
     def _loop(self) -> None:
@@ -117,12 +132,12 @@ class Coach:
         return parse_reply(text, job["width"], job["height"])
 
 
-def as_timed_program(choice: Choice) -> tuple[Choice, float]:
-    # A click or move is already a short pointer action. Keep that tool so the
-    # harness still clicks, and hold the actor off for the same commit window.
+def as_held_action(choice: Choice) -> Choice:
+    # Key actions hold until the next non-skip reply. A click or move stays
+    # that tool so the harness still clicks.
     if choice.tool in {"click", "move"}:
-        return choice, COMMIT_MS / 1000.0
-    step = {"keys": [], "buttons": [], "duration_ms": COMMIT_MS}
+        return choice
+    step = {"keys": [], "buttons": [], "duration_ms": 0}
     params = choice.params or {}
     if choice.tool == "sequence":
         steps = params.get("steps") or []
@@ -137,11 +152,9 @@ def as_timed_program(choice: Choice) -> tuple[Choice, float]:
     elif choice.tool == "press_key" and params.get("key"):
         step["keys"] = [str(params["key"])]
     elif choice.tool == "wait":
-        duration_ms = params.get("duration_ms")
-        if isinstance(duration_ms, int) and 1000 <= duration_ms <= 1500:
-            step["duration_ms"] = duration_ms
+        return choice
     keys = tuple(step["keys"])
-    return Choice("sequence", {"steps": [step]}, keys), step["duration_ms"] / 1000.0
+    return Choice("sequence", {"steps": [step]}, keys)
 
 
 def parse_reply(text: str, width: int, height: int) -> Choice | None:
